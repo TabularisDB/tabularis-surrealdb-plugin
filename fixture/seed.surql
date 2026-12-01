@@ -24,6 +24,8 @@ REMOVE TABLE IF EXISTS item;
 REMOVE TABLE IF EXISTS marker;
 REMOVE TABLE IF EXISTS `odd table`;
 REMOVE USER IF EXISTS reader ON DATABASE;
+REMOVE FUNCTION IF EXISTS fn::greet;
+REMOVE FUNCTION IF EXISTS fn::util::double;
 
 -- SCHEMAFULL: columns come from the declared fields.
 DEFINE TABLE person SCHEMAFULL COMMENT 'People (schemafull)';
@@ -87,6 +89,14 @@ DEFINE TABLE marker SCHEMALESS;
 -- Scratch table for write tests (affected rows).
 REMOVE TABLE IF EXISTS scratch;
 DEFINE TABLE scratch SCHEMALESS;
+
+-- Functions: listed as routines, with their arguments and definition.
+DEFINE FUNCTION fn::greet($name: string) -> string {
+    RETURN string::concat('Hello, ', $name);
+} COMMENT 'Says hello';
+DEFINE FUNCTION fn::util::double($n: number, $times: option<int>) {
+    RETURN $n * ($times ?? 2);
+};
 
 -- A read-only database user, for permission errors.
 DEFINE USER reader ON DATABASE PASSWORD 'reader-pass' ROLES VIEWER;

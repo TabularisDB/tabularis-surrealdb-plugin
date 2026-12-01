@@ -613,6 +613,68 @@ fn discovers_databases_tables_columns_and_indexes() {
 }
 
 #[test]
+fn lists_functions_as_routines_with_arguments_and_definition() {
+    let e = live!();
+    let mut p = Plugin::start();
+    let conn = connection(&e, &main_db(&e), "routines");
+
+    let routines = p.ok("get_routines", json!({ "params": conn, "schema": null }));
+    let names: Vec<&str> = routines
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    // Other tests define functions in the same database while this runs.
+    assert!(
+        names.contains(&"fn::greet") && names.contains(&"fn::util::double"),
+        "{routines}"
+    );
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted, "routines are sorted by name");
+    assert!(routines
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["routine_type"] == "FUNCTION" && r.get("identity_args").is_none()));
+
+    let greet =
+        json!({ "params": conn, "schema": null, "routine": "fn::greet", "identity_args": null });
+    assert_eq!(
+        p.ok("get_routine_parameters", greet.clone()),
+        json!([
+            { "name": "", "data_type": "string", "mode": "OUT", "ordinal_position": 0 },
+            { "name": "name", "data_type": "string", "mode": "IN", "ordinal_position": 1 },
+        ])
+    );
+    let definition = p.ok("get_routine_definition", greet);
+    let definition = definition.as_str().unwrap();
+    assert!(definition.starts_with("DEFINE FUNCTION"), "{definition}");
+    assert!(definition.contains("fn::greet"), "{definition}");
+    assert!(definition.contains("string::concat"), "{definition}");
+
+    let double = json!({ "params": conn, "schema": null, "routine": "fn::util::double" });
+    let params = p.ok("get_routine_parameters", double);
+    let params = params.as_array().unwrap();
+    assert_eq!(params.len(), 2, "no return type, two arguments: {params:?}");
+    assert_eq!(params[0]["name"], "n");
+    assert_eq!(params[1]["name"], "times");
+    assert!(
+        params[1]["data_type"].as_str().unwrap().contains("int"),
+        "{params:?}"
+    );
+
+    let (_, message) = p
+        .call(
+            "get_routine_definition",
+            json!({ "params": conn, "schema": null, "routine": "fn::missing" }),
+        )
+        .unwrap_err();
+    assert!(message.contains("does not exist"), "{message}");
+}
+
+#[test]
 fn browses_tables_with_limit_and_offset() {
     let e = live!();
     let mut p = Plugin::start();

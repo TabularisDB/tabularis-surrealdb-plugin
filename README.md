@@ -40,6 +40,8 @@ Design decisions and their evidence are in [docs/DESIGN.md](docs/DESIGN.md).
 - Record ids are shown as `table:id` text you can paste back into a query.
   Objects and arrays open in the JSON viewer. Decimals and large integers
   keep their exact digits.
+- Database functions (`DEFINE FUNCTION`) under Routines in the sidebar,
+  with their arguments, return type and definition.
 - TLS with the connection's SSL tab, including private CA certificates.
 - Column statistics in the grid's column menu (row, NULL and distinct
   counts, min / max, top values), computed in SurrealQL. Value statistics on
