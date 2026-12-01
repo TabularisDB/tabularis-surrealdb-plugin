@@ -158,7 +158,6 @@ pub fn parse_index(def: &str) -> IndexDef {
     out
 }
 
-/// `RELATION IN a | b OUT c ENFORCED` → (["a", "b"], ["c"]).
 /// Clauses that can follow a function's body.
 const FUNCTION_TAIL_CLAUSES: &[&str] = &[
     "COMMENT",
@@ -329,6 +328,7 @@ fn split_at<'a>(s: &'a str, at: &[(usize, char)]) -> Vec<&'a str> {
     parts
 }
 
+/// `RELATION IN a | b OUT c ENFORCED` → (["a", "b"], ["c"]).
 fn relation_targets(type_clause: &str) -> (Vec<String>, Vec<String>) {
     let mut ins = Vec::new();
     let mut outs = Vec::new();
