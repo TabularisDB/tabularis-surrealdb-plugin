@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-01
+
+### Added
+
+- A SurrealDB icon for the plugin's Tabularium listing
+  (`surrealdb-icon.svg`, the `icon` field in `.tabularium`). It uses the
+  SurrealDB brand color, so it shows on light and dark backgrounds.
+
 ## [0.1.3] - 2026-11-07
 
 ### Fixed
