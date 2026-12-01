@@ -625,7 +625,14 @@ fn lists_functions_as_routines_with_arguments_and_definition() {
         .iter()
         .map(|r| r["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["fn::greet", "fn::util::double"], "{routines}");
+    // Other tests define functions in the same database while this runs.
+    assert!(
+        names.contains(&"fn::greet") && names.contains(&"fn::util::double"),
+        "{routines}"
+    );
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted, "routines are sorted by name");
     assert!(routines
         .as_array()
         .unwrap()
