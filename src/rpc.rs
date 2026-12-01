@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 
 use crate::error::PluginError;
-use crate::handlers::{metadata, query, stats, templates, Context, Settings};
+use crate::handlers::{metadata, query, routines, stats, templates, Context, Settings};
 
 const READ_ONLY: &str = "the SurrealDB plugin is read-only in this release";
 const NO_DDL: &str = "schema changes are not supported by the SurrealDB plugin yet";
@@ -29,8 +29,12 @@ pub async fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Val
         "get_all_columns_batch" => metadata::get_all_columns_batch(ctx, params).await,
         "get_all_foreign_keys_batch" => metadata::get_all_foreign_keys_batch(ctx, params).await,
         "get_foreign_keys" => metadata::get_foreign_keys(ctx, params).await,
-        // `capabilities.views` and `routines` are false.
-        "get_views" | "get_routines" => Ok(json!([])),
+        // `capabilities.views` is false: a table view (`DEFINE TABLE … AS
+        // SELECT`) is listed by `get_tables` with the comment "table view".
+        "get_views" => Ok(json!([])),
+        "get_routines" => routines::get_routines(ctx, params).await,
+        "get_routine_parameters" => routines::get_routine_parameters(ctx, params).await,
+        "get_routine_definition" => routines::get_routine_definition(ctx, params).await,
 
         "execute_query" => query::execute_query(ctx, params).await,
         "execute_query_batch" => query::execute_query_batch(ctx, params).await,

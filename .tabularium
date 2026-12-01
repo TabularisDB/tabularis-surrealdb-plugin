@@ -28,7 +28,7 @@
   "capabilities": {
     "schemas": false,
     "views": false,
-    "routines": false,
+    "routines": true,
     "triggers": false,
     "file_based": false,
     "folder_based": false,

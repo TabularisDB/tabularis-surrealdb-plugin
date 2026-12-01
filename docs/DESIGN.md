@@ -44,7 +44,7 @@ implemented, with the reason. Evidence names a live test in
 | `get_column_stats` (`column_stats`) | Added for Tabularis #1137 (needs a host with that change); see Column statistics | `column_statistics_…` live tests, `handlers::stats` tests |
 | `explain_query` (`explain`) | Deferred, capability off; see EXPLAIN | typed `… EXPLAIN` works as a query: `result_shapes…` |
 | Views (`views`), materialized views | Deferred / not applicable. Table views (`DEFINE TABLE … AS SELECT`) are listed as tables with a "table view" comment | — |
-| Routines (`routines`, `routine_management`) | Deferred: `DEFINE FUNCTION` could map, not in scope | — |
+| `get_routines`, `get_routine_parameters`, `get_routine_definition` (`routines`) | Database functions (`DEFINE FUNCTION`), read-only; see Discovery. `routine_management` stays off, so the host offers no Run, Edit or Drop | `lists_functions_as_routines…`, `utils::define` and `handlers::routines` tests |
 | Triggers (`triggers`) | Deferred: `DEFINE EVENT` could map, not in scope | — |
 | `insert_record`, `update_record`, `delete_record` | Unsupported (`readonly: true`), `-32601`. Candidate for a later milestone (record id as key) | `rpc` tests |
 | DDL methods, `drop_index`, `drop_foreign_key`, view DDL | Unsupported (`manage_tables: false`), `-32601` | `rpc` tests |
@@ -334,6 +334,14 @@ host's generic one.
   listed; the grid still shows them, because result columns come from the
   data.
 - Indexes: `INFO FOR TABLE`, one entry per indexed field, with `UNIQUE`.
+- Routines: the database's functions, from the `functions` map of
+  `INFO FOR DB`, each read from its `DEFINE FUNCTION` statement (2.x and 3.x
+  print the same form: `fn::name($arg: kind, …) [-> kind] { … } [COMMENT …]
+  PERMISSIONS …`). Every routine is a `FUNCTION` named as it is called
+  (`fn::util::double`); SurrealDB does not overload functions, so
+  `identity_args` is left out. Parameters are the return type as an unnamed
+  `OUT` entry, when the function declares one, then each argument as `IN`.
+  The definition is the whole `DEFINE FUNCTION` statement.
 - Foreign keys (M2): a top-level field typed `record<t>` (also inside
   `option<…>` or `none | …`) is a foreign key to `t.id`; `record<a | b>` gives
   one key per table, named `field→a`. Relation tables add `in` and `out`

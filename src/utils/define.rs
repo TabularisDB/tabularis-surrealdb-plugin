@@ -34,6 +34,18 @@ pub struct FieldDef {
     pub comment: Option<String>,
 }
 
+/// The parts of `DEFINE FUNCTION` the plugin uses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FunctionDef {
+    /// The name as it is called, e.g. `fn::math::clamp`.
+    pub name: String,
+    /// `(name, type)` of each argument, the name without its `$`.
+    pub args: Vec<(String, String)>,
+    /// The `-> type` clause, when there is one.
+    pub returns: Option<String>,
+    pub comment: Option<String>,
+}
+
 /// The parts of `DEFINE INDEX` the plugin uses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexDef {
@@ -147,6 +159,176 @@ pub fn parse_index(def: &str) -> IndexDef {
 }
 
 /// `RELATION IN a | b OUT c ENFORCED` → (["a", "b"], ["c"]).
+/// Clauses that can follow a function's body.
+const FUNCTION_TAIL_CLAUSES: &[&str] = &[
+    "COMMENT",
+    "GRAPHQL_ALIAS",
+    "GRAPHQL_DEPRECATED",
+    "PERMISSIONS",
+];
+
+/// Read the statement 2.x and 3.x print for a function:
+/// `DEFINE FUNCTION [OVERWRITE | IF NOT EXISTS] fn::a::b($x: int, …) [-> type] { … } [COMMENT …] PERMISSIONS …`.
+/// `None` when it has no `fn::` name followed by an argument list.
+pub fn parse_function(def: &str) -> Option<FunctionDef> {
+    let name_start = Tokens::new(def).find_map(|(tok, _, _)| match tok {
+        Tok::Word { upper, start } if upper == "FN" => Some(start),
+        Tok::Word { upper, .. } if FUNCTION_PREFIX_WORDS.contains(&upper.as_str()) => None,
+        _ => Some(usize::MAX),
+    })?;
+    if name_start == usize::MAX {
+        return None;
+    }
+    let open = name_start
+        + top_level_chars(&def[name_start..], &['('], false)
+            .first()?
+            .0;
+    let close = open + matching_close(&def[open..])?;
+    let name = function_name(def[name_start..open].trim())?;
+
+    let args_text = &def[open + 1..close];
+    let args = if args_text.trim().is_empty() {
+        Vec::new()
+    } else {
+        split_at(args_text, &top_level_chars(args_text, &[','], true))
+            .into_iter()
+            .filter_map(function_arg)
+            .collect()
+    };
+
+    let rest = &def[close + 1..];
+    let (block, tail) = function_block(rest);
+    let returns = rest.trim_start().strip_prefix("->").and_then(|after| {
+        let arrow_end = rest.len() - after.len();
+        let end = block.map_or(tail, |(start, _)| start);
+        non_empty(rest[arrow_end..end.max(arrow_end)].trim().to_string())
+    });
+    let comment = clauses(&format!("fn {}", &rest[tail..]), FUNCTION_TAIL_CLAUSES)
+        .into_iter()
+        .find(|(keyword, _)| keyword == "COMMENT")
+        .and_then(|(_, value)| unquote_string(&value));
+    Some(FunctionDef {
+        name,
+        args,
+        returns,
+        comment,
+    })
+}
+
+/// Words that can precede a function's `fn::` name.
+const FUNCTION_PREFIX_WORDS: &[&str] = &["DEFINE", "FUNCTION", "OVERWRITE", "IF", "NOT", "EXISTS"];
+
+/// `fn::a::b` from the name as printed; 3.x quotes a segment that is a
+/// keyword (``fn::`select` ``).
+fn function_name(text: &str) -> Option<String> {
+    let mut segments = text.split("::");
+    if !segments.next()?.eq_ignore_ascii_case("fn") {
+        return None;
+    }
+    let segments: Vec<String> = segments.map(|s| unquote_identifier(s.trim())).collect();
+    (!segments.is_empty() && segments.iter().all(|s| !s.is_empty()))
+        .then(|| format!("fn::{}", segments.join("::")))
+}
+
+/// `$name: type` as `(name, type)`.
+fn function_arg(text: &str) -> Option<(String, String)> {
+    let text = text.trim();
+    let colon = top_level_chars(text, &[':'], true).first()?.0;
+    let name = text[..colon].trim();
+    let name = unquote_identifier(name.strip_prefix('$').unwrap_or(name));
+    let kind = text[colon + 1..].trim().to_string();
+    (!name.is_empty()).then_some((name, kind))
+}
+
+/// The body after a function's arguments: the last `{ … }` at depth 0
+/// before the trailing clauses, as `(start, end)`, and where those clauses
+/// start. The last group, because an object return type (`-> { ok: bool }`)
+/// is a brace group too.
+fn function_block(rest: &str) -> (Option<(usize, usize)>, usize) {
+    let mut depth = 0usize;
+    let mut group_start = 0;
+    let mut block = None;
+    for (tok, end, ch) in Tokens::new(rest) {
+        match (tok, ch) {
+            (Tok::Word { upper, start }, _)
+                if depth == 0 && FUNCTION_TAIL_CLAUSES.contains(&upper.as_str()) =>
+            {
+                return (block, start);
+            }
+            (Tok::Other, Some(c @ ('(' | '[' | '{'))) => {
+                if depth == 0 && c == '{' {
+                    group_start = end - 1;
+                }
+                depth += 1;
+            }
+            (Tok::Other, Some(c @ (')' | ']' | '}'))) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && c == '}' {
+                    block = Some((group_start, end));
+                }
+            }
+            _ => {}
+        }
+    }
+    (block, rest.len())
+}
+
+/// The offset just past the bracket that closes the one `s` starts with.
+fn matching_close(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (tok, end, ch) in Tokens::new(s) {
+        if let (Tok::Other, Some(c)) = (tok, ch) {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(end - 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Offsets of `targets` outside quotes and brackets. With `angles`, `<…>`
+/// counts as brackets too, so `array<int, 2>` keeps its comma.
+fn top_level_chars(s: &str, targets: &[char], angles: bool) -> Vec<(usize, char)> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    for (tok, end, ch) in Tokens::new(s) {
+        let (Tok::Other, Some(c)) = (tok, ch) else {
+            continue;
+        };
+        if depth == 0 && targets.contains(&c) {
+            out.push((end - c.len_utf8(), c));
+            continue;
+        }
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            '<' if angles => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '>' if angles => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `s` split at the given offsets, without the separators.
+fn split_at<'a>(s: &'a str, at: &[(usize, char)]) -> Vec<&'a str> {
+    let mut parts = Vec::new();
+    let mut last = 0;
+    for (i, c) in at {
+        parts.push(&s[last..*i]);
+        last = i + c.len_utf8();
+    }
+    parts.push(&s[last..]);
+    parts
+}
+
 fn relation_targets(type_clause: &str) -> (Vec<String>, Vec<String>) {
     let mut ins = Vec::new();
     let mut outs = Vec::new();
@@ -587,5 +769,94 @@ mod tests {
         assert_eq!(unquote_string("'a\\'b'").as_deref(), Some("a'b"));
         assert_eq!(unquote_string("s\"x\"").as_deref(), Some("x"));
         assert_eq!(unquote_string("plain"), None);
+    }
+
+    // `DEFINE FUNCTION` as printed by the 2.7 `Display` and 3.3 `ToSql`
+    // implementations: `fn::name(`, `$arg: kind` joined by ", ", `) `, an
+    // optional `-> kind `, the block, then COMMENT and PERMISSIONS.
+
+    #[test]
+    fn functions_with_arguments_a_return_type_and_a_comment() {
+        let f = parse_function(
+            "DEFINE FUNCTION fn::greet($name: string) -> string { RETURN string::concat('Hello, ', $name); } COMMENT 'Says hello' PERMISSIONS FULL",
+        )
+        .unwrap();
+        assert_eq!(f.name, "fn::greet");
+        assert_eq!(f.args, [("name".to_string(), "string".to_string())]);
+        assert_eq!(f.returns.as_deref(), Some("string"));
+        assert_eq!(f.comment.as_deref(), Some("Says hello"));
+    }
+
+    #[test]
+    fn functions_without_arguments_return_type_or_comment() {
+        let f =
+            parse_function("DEFINE FUNCTION fn::now() { RETURN time::now(); } PERMISSIONS FULL")
+                .unwrap();
+        assert_eq!(f.name, "fn::now");
+        assert!(f.args.is_empty());
+        assert_eq!(f.returns, None);
+        assert_eq!(f.comment, None);
+    }
+
+    #[test]
+    fn nested_names_generic_types_and_define_options() {
+        let f = parse_function(
+            "DEFINE FUNCTION OVERWRITE fn::math::clamp($v: number, $range: array<number, 2>, $opt: option<record<person | event>>) -> number { RETURN math::clamp($v, $range[0], $range[1]); } PERMISSIONS WHERE $auth.admin = true",
+        )
+        .unwrap();
+        assert_eq!(f.name, "fn::math::clamp");
+        assert_eq!(
+            f.args,
+            [
+                ("v".to_string(), "number".to_string()),
+                ("range".to_string(), "array<number, 2>".to_string()),
+                (
+                    "opt".to_string(),
+                    "option<record<person | event>>".to_string()
+                ),
+            ]
+        );
+        assert_eq!(f.returns.as_deref(), Some("number"));
+        let f =
+            parse_function("DEFINE FUNCTION IF NOT EXISTS fn::a() { RETURN 1; } PERMISSIONS NONE")
+                .unwrap();
+        assert_eq!(f.name, "fn::a");
+    }
+
+    #[test]
+    fn brackets_and_keywords_inside_strings_and_bodies_are_not_structure() {
+        let f = parse_function(
+            "DEFINE FUNCTION fn::odd($s: string) { LET $x = \"} ) COMMENT\"; IF $s = '{' { RETURN { comment: 'x' }; }; RETURN $x; } COMMENT 'Has } braces' PERMISSIONS FULL",
+        )
+        .unwrap();
+        assert_eq!(f.args, [("s".to_string(), "string".to_string())]);
+        assert_eq!(f.returns, None);
+        assert_eq!(f.comment.as_deref(), Some("Has } braces"));
+    }
+
+    #[test]
+    fn an_object_return_type_is_not_the_body() {
+        let f = parse_function(
+            "DEFINE FUNCTION fn::status() -> { ok: bool } { RETURN { ok: true }; } PERMISSIONS FULL",
+        )
+        .unwrap();
+        assert_eq!(f.returns.as_deref(), Some("{ ok: bool }"));
+    }
+
+    #[test]
+    fn quoted_name_segments_and_argument_names() {
+        let f = parse_function(
+            "DEFINE FUNCTION fn::`select`::⟨two words⟩($`value`: int) { RETURN $value; } PERMISSIONS FULL",
+        )
+        .unwrap();
+        assert_eq!(f.name, "fn::select::two words");
+        assert_eq!(f.args, [("value".to_string(), "int".to_string())]);
+    }
+
+    #[test]
+    fn text_that_is_not_a_function_definition_is_none() {
+        assert_eq!(parse_function("DEFINE TABLE person SCHEMAFULL"), None);
+        assert_eq!(parse_function("DEFINE FUNCTION fn::broken"), None);
+        assert_eq!(parse_function(""), None);
     }
 }
