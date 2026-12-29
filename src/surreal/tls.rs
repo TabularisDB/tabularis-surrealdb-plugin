@@ -21,6 +21,10 @@ use crate::models::{TlsSettings, TlsVerify};
 
 /// Build the client configuration, or explain why it cannot be built.
 pub fn client_config(settings: &TlsSettings) -> Result<ClientConfig, String> {
+    // rustls deprecates this provider because *ring* has no post-quantum key
+    // exchange. aws-lc-rs has it, but brings its own native library, which
+    // must first be built and tested on every release platform.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let roots = Arc::new(root_store(settings.ca_file.as_deref())?);
     let builder = ClientConfig::builder_with_provider(provider.clone())
